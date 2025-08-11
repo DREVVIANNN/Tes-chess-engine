@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Catur — AI mengendalikan Hitam (manusia hanya Putih)</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  :root{--board-size:92vmin;--popup-w:320px}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1220;color:#fff;font-family:Inter,system-ui,Arial}
+  .wrap{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;justify-content:center;padding:18px;width:100%}
+  .chessboard{width:var(--board-size); max-width:560px; aspect-ratio:1/1; display:grid; grid-template-columns:repeat(8,1fr); overflow:hidden; box-shadow:0 12px 40px rgba(0,0,0,0.6); background:linear-gradient(180deg,#1f2937,#0b1220);}
+  .tile{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%;aspect-ratio:1/1; cursor:pointer}
+  .light{background:#f0d9b5}
+  .dark{background:#b58863}
+  .chess-piece{width:88%;height:88%;pointer-events:none;user-select:none;display:block}
+  .dot{position:absolute;width:18%;height:18%;border-radius:50%;background:rgba(34,197,94,0.95);z-index:4;box-shadow:0 2px 6px rgba(0,0,0,0.25)}
+  .check{outline:4px solid rgba(239,68,68,0.9);box-shadow:inset 0 3px 12px rgba(239,68,68,0.08)}
+  .last-move{box-shadow: inset 0 0 0 4px rgba(59,130,246,0.12)}
+  .chess-piece.moved{ animation: pop-in 220ms ease; }
+  @keyframes pop-in{ from{transform:translateY(-8px) scale(.9);opacity:0} to{transform:none;opacity:1} }
+  .panel{min-width:200px;max-width:320px;padding:12px;border-radius:12px;background:linear-gradient(180deg,#071024,#041022);box-shadow:0 8px 28px rgba(0,0,0,0.6)}
+  .btn{display:inline-block;padding:8px 10px;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer;text-align:center}
+  .muted{opacity:.9;font-size:.95rem}
+  .promo-overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.6);z-index:70}
+  .promo-box{width:var(--popup-w);max-width:92vw;background:linear-gradient(180deg,#0b1220,#071024);padding:14px;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,0.6);display:flex;flex-direction:column;gap:10px;align-items:center}
+  .promo-row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .promo-btn{width:68px;height:68px;border-radius:8px;background:rgba(255,255,255,0.04);display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .promo-close{margin-top:6px;background:transparent;border:1px solid rgba(255,255,255,0.06);color:#fff;padding:6px 10px;border-radius:8px;cursor:pointer}
+  .result-overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.6);z-index:80}
+  .result-box{width:var(--popup-w);max-width:92vw;background:linear-gradient(180deg,#07102a,#02101a);padding:18px;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,0.6);text-align:center}
+  .result-box h2{margin:0 0 8px 0}
+  .thinking{font-size:.9rem;color:#93c5fd;margin-top:6px}
+  @media(min-width:900px){:root{--board-size:520px;--popup-w:360px}}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <div id="board" class="chessboard" aria-label="Papan catur"></div>
+    </div>
+
+    <div class="panel">
+      <div class="muted" id="turnText">Giliran: Putih</div>
+      <div class="thinking" id="thinkingText" style="display:none">Hitam — AI berpikir...</div>
+      <div class="muted" id="checkText" style="color:#fca5a5;margin-top:6px"></div>
+      <div style="margin-top:10px">
+        <button class="btn" id="resetBtn">Reset / New Game</button>
+      </div>
+      <div style="margin-top:10px;font-size:.9rem;opacity:.9">Fitur: rokade, en-passant, promosi, skak, checkmate & remis.<br><small>Catatan: Manusia hanya mengendalikan Putih; Hitam otomatis oleh AI.</small></div>
+      <div style="margin-top:10px">
+        <label class="muted">Kecepatan AI:</label>
+        <select id="speedSelect" style="margin-top:6px;padding:6px;border-radius:6px;background:#06203a;color:#fff">
+          <option value="80">Sangat Cepat (80ms)</option>
+          <option value="100">Cepat (100ms)</option>
+          <option value="250" selected>Sedang (250ms)</option>
+          <option value="1000">Kuat (1000ms)</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- Promotion overlay -->
+  <div id="promoOverlay" style="display:none;" class="promo-overlay" role="dialog" aria-modal="true">
+    <div class="promo-box" id="promoBox">
+      <div style="font-weight:600">Promosi pion — pilih bidak</div>
+      <div class="promo-row" id="promoChoices"></div>
+      <button class="promo-close" id="promoCancel">Batalkan</button>
+    </div>
+  </div>
+
+  <!-- Result overlay -->
+  <div id="resultOverlay" style="display:none;" class="result-overlay" role="dialog" aria-modal="true">
+    <div class="result-box" id="resultBox">
+      <h2 id="resultTitle">Hasil</h2>
+      <div id="resultText" style="margin-bottom:12px"></div>
+      <button class="btn" id="playAgain">Main Lagi</button>
+    </div>
+  </div>
+
+<script>
+/* ===== State & DOM refs ===== */
+const boardEl = document.getElementById('board');
+const turnText = document.getElementById('turnText');
+const thinkingText = document.getElementById('thinkingText');
+const checkText = document.getElementById('checkText');
+const resetBtn = document.getElementById('resetBtn');
+
+const promoOverlay = document.getElementById('promoOverlay');
+const promoChoices = document.getElementById('promoChoices');
+const promoCancel = document.getElementById('promoCancel');
+
+const resultOverlay = document.getElementById('resultOverlay');
+const resultTitle = document.getElementById('resultTitle');
+const resultText = document.getElementById('resultText');
+const playAgain = document.getElementById('playAgain');
+
+const speedSelect = document.getElementById('speedSelect');
+
+const pieceImg = {
+  r:"https://upload.wikimedia.org/wikipedia/commons/f/ff/Chess_rdt45.svg",
+  n:"https://upload.wikimedia.org/wikipedia/commons/e/ef/Chess_ndt45.svg",
+  b:"https://upload.wikimedia.org/wikipedia/commons/9/98/Chess_bdt45.svg",
+  q:"https://upload.wikimedia.org/wikipedia/commons/4/47/Chess_qdt45.svg",
+  k:"https://upload.wikimedia.org/wikipedia/commons/f/f0/Chess_kdt45.svg",
+  p:"https://upload.wikimedia.org/wikipedia/commons/c/c7/Chess_pdt45.svg",
+  R:"https://upload.wikimedia.org/wikipedia/commons/7/72/Chess_rlt45.svg",
+  N:"https://upload.wikimedia.org/wikipedia/commons/7/70/Chess_nlt45.svg",
+  B:"https://upload.wikimedia.org/wikipedia/commons/b/b1/Chess_blt45.svg",
+  Q:"https://upload.wikimedia.org/wikipedia/commons/1/15/Chess_qlt45.svg",
+  K:"https://upload.wikimedia.org/wikipedia/commons/4/42/Chess_klt45.svg",
+  P:"https://upload.wikimedia.org/wikipedia/commons/4/45/Chess_plt45.svg"
+};
+
+let board = []; // 8x8
+let whiteToMove = true;
+let selected = null;
+let validMoves = [];
+let movedFlags = { WK:false, BK:false, WRa:false, WRh:false, BRa:false, BRh:false };
+let enPassantTarget = null;
+let lastMove = null;
+let animateDest = null;
+let pendingPromotion = null;
+let gameOver = false;
+
+// new for draws:
+let halfMoveClock = 0; // half-moves since last pawn move or capture (ply)
+let positionCounts = new Map(); // key -> times seen (for threefold)
+
+/* AI state */
+let engine = null;
+let engineReady = false;
+let engineThinking = false;
+let ENGINE_MOVETIME_MS = parseInt(speedSelect.value || '250'); // default based on select
+let ENGINE_DEPTH = null;
+
+/* ===== Utilities ===== */
+function inBounds(r,c){ return r>=0 && r<8 && c>=0 && c<8; }
+function isWhite(p){ return p && p===p.toUpperCase(); }
+function isBlack(p){ return p && p===p.toLowerCase(); }
+function cloneBoard(b){ return b.map(row=>row.slice()); }
+function findKing(isWhiteSide){
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(board[r][c] === (isWhiteSide ? 'K' : 'k')) return [r,c];
+  return null;
+}
+
+/* ===== Position key for repetition (board + side + castling rights + enPassant) ===== */
+function positionKey(){
+  const rows = board.map(row => row.map(cell => cell === '' ? '.' : cell).join('')).join('/');
+  const rights = [
+    movedFlags.WK ? '' : ( (board[7][4]==='K' && board[7][7]==='R') ? 'K':'' ),
+    movedFlags.WK ? '' : ( (board[7][4]==='K' && board[7][0]==='R') ? 'Q':'' ),
+    movedFlags.BK ? '' : ( (board[0][4]==='k' && board[0][7]==='r') ? 'k':'' ),
+    movedFlags.BK ? '' : ( (board[0][4]==='k' && board[0][0]==='r') ? 'q':'' )
+  ].join('') || '-';
+  const ep = enPassantTarget ? enPassantTarget.join(',') : '-';
+  const side = whiteToMove ? 'w' : 'b';
+  return `${rows} ${side} ${rights} ${ep}`;
+}
+
+/* ===== Move generation & attack detection ===== */
+function getPseudoMoves(r,c,piece, includeCastling=true){
+  const moves=[];
+  const isW = isWhite(piece);
+  const enemy = isW ? isBlack : isWhite;
+  const add = (rr,cc) => {
+    if(!inBounds(rr,cc)) return false;
+    if(board[rr][cc] === '') { moves.push([rr,cc]); return true; }
+    if(enemy(board[rr][cc])) moves.push([rr,cc]);
+    return false;
+  };
+
+  switch(piece.toLowerCase()){
+    case 'p': {
+      const dir = isW ? -1 : 1;
+      const start = isW ? 6 : 1;
+      if(inBounds(r+dir,c) && board[r+dir][c] === '') {
+        moves.push([r+dir,c]);
+        if(r===start && board[r+2*dir][c] === '') moves.push([r+2*dir,c]);
+      }
+      for(const dc of [-1,1]){
+        const rr = r+dir, cc = c+dc;
+        if(inBounds(rr,cc) && enemy(board[rr][cc])) moves.push([rr,cc]);
+      }
+      if(enPassantTarget){
+        for(const dc of [-1,1]){
+          const adjR = r, adjC = c+dc;
+          if(inBounds(adjR,adjC) && board[adjR][adjC] && enemy(board[adjR][adjC]) &&
+             board[adjR][adjC].toLowerCase()==='p' &&
+             enPassantTarget[0]===r+dir && enPassantTarget[1]===c+dc) {
+               moves.push([enPassantTarget[0], enPassantTarget[1]]);
+          }
+        }
+      }
+    } break;
+    case 'r': { for(const dr of [-1,1]) for(let rr=r+dr; inBounds(rr,c); rr+=dr) if(!add(rr,c)) break; for(const dc of [-1,1]) for(let cc=c+dc; inBounds(r,cc); cc+=dc) if(!add(r,cc)) break; } break;
+    case 'n': { const deltas = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]; for(const [dr,dc] of deltas){ const rr=r+dr, cc=c+dc; if(inBounds(rr,cc) && (!board[rr][cc] || enemy(board[rr][cc]))) moves.push([rr,cc]); } } break;
+    case 'b': { for(const dr of [-1,1]) for(const dc of [-1,1]) for(let i=1;i<8;i++) if(!add(r+dr*i,c+dc*i)) break; } break;
+    case 'q': { getPseudoMoves(r,c,isW?'B':'b',false).forEach(m=>moves.push(m)); getPseudoMoves(r,c,isW?'R':'r',false).forEach(m=>moves.push(m)); } break;
+    case 'k': {
+      for(let dr=-1; dr<=1; dr++) for(let dc=-1; dc<=1; dc++){ if(dr===0 && dc===0) continue; const rr=r+dr, cc=c+dc; if(inBounds(rr,cc) && (!board[rr][cc] || enemy(board[rr][cc]))) moves.push([rr,cc]); }
+      if(includeCastling){
+        if(isW && !movedFlags.WK && r===7 && c===4 && !isKingInCheck(true)){
+          if(!movedFlags.WRh && board[7][5]==='' && board[7][6]==='' && !isSquareAttacked(7,5,false) && !isSquareAttacked(7,6,false) && board[7][7]==='R') moves.push([7,6]);
+          if(!movedFlags.WRa && board[7][3]==='' && board[7][2]==='' && board[7][1]==='' && !isSquareAttacked(7,3,false) && !isSquareAttacked(7,2,false) && board[7][0]==='R') moves.push([7,2]);
+        }
+        if(!isW && !movedFlags.BK && r===0 && c===4 && !isKingInCheck(false)){
+          if(!movedFlags.BRh && board[0][5]==='' && board[0][6]==='' && !isSquareAttacked(0,5,true) && !isSquareAttacked(0,6,true) && board[0][7]==='r') moves.push([0,6]);
+          if(!movedFlags.BRa && board[0][3]==='' && board[0][2]==='' && board[0][1]==='' && !isSquareAttacked(0,3,true) && !isSquareAttacked(0,2,true) && board[0][0]==='r') moves.push([0,2]);
+        }
+      }
+    } break;
+  }
+  return moves;
+}
+
+function isSquareAttacked(r,c,byWhite){
+  for(let i=0;i<8;i++) for(let j=0;j<8;j++){
+    const p = board[i][j];
+    if(!p) continue;
+    if(byWhite && !isWhite(p)) continue;
+    if(!byWhite && !isBlack(p)) continue;
+    const moves = getPseudoMoves(i,j,p,false);
+    if(moves.some(([mr,mc])=>mr===r && mc===c)) return true;
+  }
+  return false;
+}
+
+function isKingInCheck(isWhiteSide){
+  const kp = findKing(isWhiteSide);
+  if(!kp) return false;
+  return isSquareAttacked(kp[0], kp[1], !isWhiteSide);
+}
+
+/* ===== Legal moves (filter out leaving king in check) ===== */
+function getLegalMoves(r,c,piece){
+  const pseudos = getPseudoMoves(r,c,piece);
+  const isW = isWhite(piece);
+  return pseudos.filter(([tr,tc])=>{
+    const backup = cloneBoard(board);
+    const backupFlags = {...movedFlags};
+    const backupEPT = enPassantTarget ? [...enPassantTarget] : null;
+
+    // simulate (en-passant and castling)
+    if(piece.toLowerCase()==='p' && backupEPT && tr===backupEPT[0] && tc===backupEPT[1] && board[tr][tc]===''){
+      board[tr][tc] = board[r][c];
+      board[r][c] = '';
+      board[r][tc] = '';
+    } else if(piece === 'K' && Math.abs(tc - c) === 2){
+      if(tc === 6){ board[r][6] = 'K'; board[r][4] = ''; board[r][5] = 'R'; board[r][7] = ''; }
+      else { board[r][2] = 'K'; board[r][4] = ''; board[r][3] = 'R'; board[r][0] = ''; }
+    } else if(piece === 'k' && Math.abs(tc - c) === 2){
+      if(tc === 6){ board[r][6] = 'k'; board[r][4] = ''; board[r][5] = 'r'; board[r][7] = ''; }
+      else { board[r][2] = 'k'; board[r][4] = ''; board[r][3] = 'r'; board[r][0] = ''; }
+    } else {
+      board[tr][tc] = board[r][c];
+      board[r][c] = '';
+    }
+
+    const safe = !isKingInCheck(isW);
+    board = backup;
+    movedFlags = backupFlags;
+    enPassantTarget = backupEPT;
+    return safe;
+  });
+}
+
+/* ===== Rendering ===== */
+function render(){
+  boardEl.innerHTML = '';
+  const checkPos = isKingInCheck(whiteToMove) ? findKing(whiteToMove) : null;
+
+  for(let r=0;r<8;r++){
+    for(let c=0;c<8;c++){
+      const tile = document.createElement('div');
+      tile.className = 'tile ' + ((r+c)%2===0 ? 'light' : 'dark');
+      if(checkPos && checkPos[0]===r && checkPos[1]===c) tile.classList.add('check');
+      if(lastMove && ((lastMove.from[0]===r && lastMove.from[1]===c) || (lastMove.to[0]===r && lastMove.to[1]===c))) tile.classList.add('last-move');
+      tile.onclick = () => onTileClick(r,c);
+
+      if(validMoves.some(([mr,mc]) => mr===r && mc===c)){
+        const dot = document.createElement('div'); dot.className='dot'; tile.appendChild(dot);
+      }
+
+      const p = board[r][c];
+      if(p){
+        const img = document.createElement('img');
+        img.src = pieceImg[p] || pieceImg[p.toUpperCase()];
+        img.className = 'chess-piece';
+        if(animateDest && animateDest[0]===r && animateDest[1]===c) img.classList.add('moved');
+        tile.appendChild(img);
+      }
+
+      boardEl.appendChild(tile);
+    }
+  }
+
+  // Disable interaction when it's Black's turn (AI controlling)
+  if(!whiteToMove){
+    boardEl.style.pointerEvents = 'none';
+    thinkingText.style.display = 'block';
+  } else {
+    boardEl.style.pointerEvents = 'auto';
+    thinkingText.style.display = 'none';
+  }
+
+  turnText.textContent = 'Giliran: ' + (whiteToMove ? 'Putih (Anda)' : 'Hitam (AI)');
+  checkText.textContent = isKingInCheck(whiteToMove) ? 'Raja sedang SKAK!' : '';
+}
+
+/* ===== Draw detection helpers ===== */
+function insufficientMaterial(){
+  const pieces = [];
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p = board[r][c];
+    if(!p) continue;
+    if(p.toLowerCase() === 'k') continue;
+    pieces.push({p, r, c});
+  }
+  if(pieces.length === 0) return true; // K vs K
+  if(pieces.length === 1){
+    const only = pieces[0].p.toLowerCase();
+    if(only === 'n' || only === 'b') return true;
+  }
+  const nonKingTypes = pieces.map(x => x.p.toLowerCase());
+  const otherExists = nonKingTypes.some(t => t === 'q' || t === 'r' || t === 'p' || t === 'n');
+  if(otherExists) return false;
+  const bishops = pieces.filter(x => x.p.toLowerCase() === 'b');
+  if(bishops.length === 2 && pieces.length === 2){
+    const color0 = (bishops[0].r + bishops[0].c) % 2;
+    const color1 = (bishops[1].r + bishops[1].c) % 2;
+    return color0 === color1;
+  }
+  return false;
+}
+
+/* ===== Count position repetition ===== */
+function recordPosition(){
+  const key = positionKey();
+  const prev = positionCounts.get(key) || 0;
+  positionCounts.set(key, prev + 1);
+  return positionCounts.get(key);
+}
+
+/* ===== Reset repetition & counters when starting or undoing large chunks ===== */
+function resetCounters(){
+  halfMoveClock = 0;
+  positionCounts = new Map();
+}
+
+/* ===== Game status: checkmate / stalemate / draws ===== */
+function hasAnyLegalMoves(sideIsWhite){
+  for(let r=0;r<8;r++){
+    for(let c=0;c<8;c++){
+      const p = board[r][c];
+      if(!p) continue;
+      if(sideIsWhite && !isWhite(p)) continue;
+      if(!sideIsWhite && !isBlack(p)) continue;
+      const moves = getLegalMoves(r,c,p);
+      if(moves.length > 0) return true;
+    }
+  }
+  return false;
+}
+
+function checkGameEnd(){
+  if(gameOver) return;
+
+  if(halfMoveClock >= 100){
+    showResult('Remis (50-move rule)', '50 half-moves tanpa pion atau capture — remis');
+    gameOver = true;
+    return;
+  }
+
+  for(const [k,v] of positionCounts.entries()){
+    if(v >= 3){
+      showResult('Remis (Threefold repetition)', 'Posisi yang sama muncul tiga kali — remis');
+      gameOver = true;
+      return;
+    }
+  }
+
+  if(insufficientMaterial()){
+    showResult('Remis (Insufficient material)', 'Material tidak cukup untuk mate — remis');
+    gameOver = true;
+    return;
+  }
+
+  const side = whiteToMove;
+  const inCheck = isKingInCheck(side);
+  const anyMoves = hasAnyLegalMoves(side);
+  if(inCheck && !anyMoves){
+    const winner = side ? 'Hitam' : 'Putih';
+    showResult('Checkmate', `Pemenang: ${winner}`);
+    gameOver = true;
+    return;
+  } else if(!inCheck && !anyMoves){
+    showResult('Remis (Stalemate)', 'Tidak ada langkah legal dan tidak sedang skak — remis');
+    gameOver = true;
+    return;
+  }
+}
+
+/* ===== Result / overlays ===== */
+function showResult(title, text){
+  resultTitle.textContent = title;
+  resultText.textContent = text;
+  resultOverlay.style.display = 'flex';
+}
+function hideResult(){ resultOverlay.style.display = 'none'; }
+
+resetBtn.addEventListener('click', () => {
+  startGame();
+  hideResult();
+});
+
+playAgain.addEventListener('click', () => {
+  startGame();
+  hideResult();
+});
+
+/* ===== Click & move handling (including pawn promotions, en-passant, castling) ===== */
+function clearAnimate(){ animateDest = null; render(); }
+
+function onTileClick(r,c){
+  // IMPORTANT: block all clicks if it's NOT White's turn.
+  if(gameOver) return;
+  if(pendingPromotion) return;
+  if(!whiteToMove) return; // <-- Prevent human from selecting or moving Black pieces
+
+  const piece = board[r][c];
+
+  // if a piece is selected and destination is legal => perform move
+  if(selected && validMoves.some(([tr,tc])=>tr===r && tc===c)){
+    const [fr,fc] = selected;
+    const moving = board[fr][fc];
+    let newEPTarget = null;
+    let captureOccurred = false;
+
+    // backups for promotion cancel
+    let backupBoard = cloneBoard(board);
+    let backupLastMove = lastMove;
+    let backupEPT = enPassantTarget;
+    let backupFlags = {...movedFlags};
+
+    // en-passant capture
+    if(enPassantTarget && moving.toLowerCase()==='p' && r===enPassantTarget[0] && c===enPassantTarget[1] && board[r][c]===''){
+      board[r][c] = moving; board[fr][fc] = ''; board[fr][c] = '';
+      captureOccurred = true;
+    }
+    // pawn two-step (set en-passant target)
+    else if(moving.toLowerCase()==='p' && Math.abs(r - fr) === 2){
+      board[r][c] = moving; board[fr][fc] = '';
+      newEPTarget = [(fr + r)/2, c];
+    }
+    // castling
+    else if((moving === 'K' || moving === 'k') && Math.abs(c - fc) === 2){
+      if(c === 6){
+        board[r][6] = moving; board[r][4] = '';
+        board[r][5] = board[r][7]; board[r][7] = '';
+      } else {
+        board[r][2] = moving; board[r][4] = '';
+        board[r][3] = board[r][0]; board[r][0] = '';
+      }
+    } else {
+      // normal move
+      if(board[r][c] !== '') captureOccurred = true;
+      board[r][c] = moving; board[fr][fc] = '';
+    }
+
+    // promotion?
+    if(moving.toLowerCase() === 'p' && (r === 0 || r === 7)){
+      pendingPromotion = { from:[fr,fc], to:[r,c], piece:moving, backupBoard, backupLastMove, incomingEPT: newEPTarget, backupFlags };
+      openPromotionUI(isWhite(moving));
+      lastMove = { from:[fr,fc], to:[r,c] };
+      animateDest = [r,c]; setTimeout(clearAnimate, 260);
+      validMoves = []; selected = null; render();
+      return; // do not flip turn until promotion resolved
+    }
+
+    // update moved flags
+    const placed = board[r][c];
+    if(placed === 'K'){ movedFlags.WK = true; if(fr===7 && fc===0) movedFlags.WRa=true; if(fr===7 && fc===7) movedFlags.WRh=true; }
+    if(placed === 'k'){ movedFlags.BK = true; if(fr===0 && fc===0) movedFlags.BRa=true; if(fr===0 && fc===7) movedFlags.BRh=true; }
+    if(placed === 'R'){ if(fr===7 && fc===0) movedFlags.WRa=true; if(fr===7 && fc===7) movedFlags.WRh=true; }
+    if(placed === 'r'){ if(fr===0 && fc===0) movedFlags.BRa=true; if(fr===0 && fc===7) movedFlags.BRh=true; }
+
+    // update half-move clock: reset on pawn move or capture, else increment
+    if(moving.toLowerCase() === 'p' || captureOccurred){
+      halfMoveClock = 0;
+    } else {
+      halfMoveClock++;
+    }
+
+    // set en-passant
+    enPassantTarget = newEPTarget;
+
+    // last move & animate
+    lastMove = { from:[fr,fc], to:[r,c] };
+    animateDest = [r,c]; setTimeout(clearAnimate, 260);
+
+    // flip turn
+    whiteToMove = !whiteToMove;
+    selected = null; validMoves = [];
+
+    // record new position (for threefold)
+    recordPosition();
+
+    render();
+    // after move, check for game end (draws + mate/stalemate)
+    checkGameEnd();
+    return;
+  }
+
+  // selecting own piece (only white allowed because of earlier guard)
+  if(piece && isWhite(piece) === whiteToMove){
+    const moves = getLegalMoves(r,c,piece);
+    if(isKingInCheck(whiteToMove) && moves.length === 0) return;
+    selected = [r,c];
+    validMoves = moves;
+    render();
+    return;
+  }
+
+  // else deselect
+  selected = null; validMoves = []; render();
+}
+
+/* ===== Promotion UI ===== */
+function openPromotionUI(isWhitePawn){
+  promoChoices.innerHTML = '';
+  const choices = isWhitePawn ? ['Q','R','B','N'] : ['q','r','b','n'];
+  choices.forEach(ch => {
+    const btn = document.createElement('div'); btn.className = 'promo-btn';
+    const img = document.createElement('img'); img.src = pieceImg[ch]; img.style.width='56px'; img.style.height='56px';
+    btn.appendChild(img);
+    btn.onclick = () => choosePromotion(ch);
+    promoChoices.appendChild(btn);
+  });
+  promoOverlay.style.display = 'flex';
+}
+function closePromotionUI(){ promoOverlay.style.display = 'none'; }
+function choosePromotion(ch){
+  if(!pendingPromotion) return;
+  const { to, incomingEPT } = pendingPromotion;
+  board[to[0]][to[1]] = ch;
+  enPassantTarget = incomingEPT || null;
+  lastMove = { from: pendingPromotion.from, to: pendingPromotion.to };
+  pendingPromotion = null;
+  closePromotionUI();
+  // promotion counts as pawn move -> reset half-move clock
+  halfMoveClock = 0;
+  // flip turn
+  whiteToMove = !whiteToMove;
+  // record position (after promotion) for repetition check
+  recordPosition();
+  render();
+  checkGameEnd();
+}
+promoCancel.addEventListener('click', ()=>{
+  if(!pendingPromotion){ closePromotionUI(); return; }
+  board = cloneBoard(pendingPromotion.backupBoard);
+  lastMove = pendingPromotion.backupLastMove || null;
+  enPassantTarget = pendingPromotion.incomingEPT || null;
+  movedFlags = {...pendingPromotion.backupFlags};
+  pendingPromotion = null;
+  closePromotionUI();
+  render();
+});
+promoOverlay.addEventListener('click', (e)=>{
+  if(e.target === promoOverlay) promoCancel.click();
+});
+window.addEventListener('keydown', (e)=>{
+  if(e.key === 'Escape' && pendingPromotion) choosePromotion(isWhite(pendingPromotion.piece) ? 'Q' : 'q');
+});
+
+/* ===== Position recording on start & reset ===== */
+function recordInitialPosition(){
+  resetCounters();
+  recordPosition();
+}
+
+/* ===== Game control & result handling ===== */
+function showResult(title, text){
+  resultTitle.textContent = title;
+  resultText.textContent = text;
+  resultOverlay.style.display = 'flex';
+}
+function hideResult(){ resultOverlay.style.display = 'none'; }
+
+/* ===== Initialize / Start ===== */
+function startGame(){
+  board = [
+    ['r','n','b','q','k','b','n','r'],
+    ['p','p','p','p','p','p','p','p'],
+    ['','','','','','','',''],
+    ['','','','','','','',''],
+    ['','','','','','','',''],
+    ['','','','','','','',''],
+    ['P','P','P','P','P','P','P','P'],
+    ['R','N','B','Q','K','B','N','R']
+  ];
+  whiteToMove = true; selected = null; validMoves = [];
+  movedFlags = { WK:false, BK:false, WRa:false, WRh:false, BRa:false, BRh:false };
+  enPassantTarget = null; lastMove = null; animateDest = null; pendingPromotion = null;
+  gameOver = false;
+  resetCounters();
+  closePromotionUI(); hideResult();
+  render();
+  recordInitialPosition();
+}
+
+/* ===== -------------- STOCKFISH AI INTEGRATION -------------- ===== */
+/* Uses Stockfish (browser build) via CDN. If engine unavailable, AI disabled. */
+
+(function loadStockfishScript(){
+  const s = document.createElement('script');
+  s.src = 'https://unpkg.com/stockfish@16.0.0/src/stockfish.js';
+  s.onload = () => initEngine();
+  s.onerror = () => {
+    console.warn('Gagal memuat Stockfish dari CDN — AI dinonaktifkan.');
+  };
+  document.head.appendChild(s);
+})();
+
+function initEngine(){
+  try {
+    engine = (typeof STOCKFISH !== 'undefined') ? STOCKFISH() : (typeof stockfish !== 'undefined' ? stockfish() : null);
+    if(!engine){ console.warn('Stockfish object tidak tersedia.'); return; }
+    engineReady = false;
+    engine.onmessage = (ev) => {
+      const line = (typeof ev === 'string') ? ev : (ev.data || '');
+      if(line.indexOf && line.indexOf('uciok') !== -1) engineReady = true;
+      if(line.startsWith && line.startsWith('bestmove')){
+        const parts = line.split(' ');
+        const best = parts[1];
+        if(best && best !== '(none)'){
+          // bestmove received -> apply and mark engine finished
+          applyEngineMoveUCI(best);
+          engineThinking = false;
+          render();
+        } else {
+          engineThinking = false;
+          render();
+        }
+      }
+    };
+    engine.postMessage('uci');
+    engine.postMessage('setoption name Threads value 1');
+    engine.postMessage('setoption name Hash value 32');
+    speedSelect.addEventListener('change', ()=> {
+      ENGINE_MOVETIME_MS = parseInt(speedSelect.value);
+    });
+  } catch(e){
+    console.error('Error initEngine', e);
+    engine = null;
+  }
+}
+
+function algebraicFromCoords(r,c){
+  const file = 'abcdefgh'[c];
+  const rank = 8 - r;
+  return `${file}${rank}`;
+}
+function fenFromBoard(){
+  let parts = [];
+  for(let r=0;r<8;r++){
+    let empty=0; let rowstr='';
+    for(let c=0;c<8;c++){
+      const p = board[r][c];
+      if(!p || p===''){ empty++; }
+      else {
+        if(empty>0){ rowstr += empty; empty=0; }
+        rowstr += p;
+      }
+    }
+    if(empty>0) rowstr += empty;
+    parts.push(rowstr);
+  }
+  const side = whiteToMove ? 'w' : 'b';
+  let cr = '';
+  if(!movedFlags.WK && board[7][4]==='K' && board[7][7]==='R') cr += 'K';
+  if(!movedFlags.WK && board[7][4]==='K' && board[7][0]==='R') cr += 'Q';
+  if(!movedFlags.BK && board[0][4]==='k' && board[0][7]==='r') cr += 'k';
+  if(!movedFlags.BK && board[0][4]==='k' && board[0][0]==='r') cr += 'q';
+  if(cr === '') cr = '-';
+  const ep = enPassantTarget ? algebraicFromCoords(enPassantTarget[0], enPassantTarget[1]) : '-';
+  const fullmove = 1 + Math.floor(0);
+  return `${parts.join('/') } ${side} ${cr} ${ep} ${halfMoveClock} ${fullmove}`;
+}
+
+function applyEngineMoveUCI(uci){
+  if(!uci || uci.length < 4) return;
+  const fromFile = 'abcdefgh'.indexOf(uci[0]);
+  const fromRank = 8 - parseInt(uci[1]);
+  const toFile = 'abcdefgh'.indexOf(uci[2]);
+  const toRank = 8 - parseInt(uci[3]);
+  const promo = uci.length === 5 ? uci[4] : null;
+
+  const fr = fromRank, fc = fromFile, tr = toRank, tc = toFile;
+  const moving = board[fr][fc];
+  if(!moving) return;
+  let captureOccurred = false;
+  let newEPTarget = null;
+
+  // en-passant capture
+  if(enPassantTarget && moving.toLowerCase()==='p' && tr===enPassantTarget[0] && tc===enPassantTarget[1] && board[tr][tc]===''){
+    board[tr][tc] = moving; board[fr][fc] = ''; board[fr][tc] = '';
+    captureOccurred = true;
+  }
+  // pawn two-step
+  else if(moving.toLowerCase()==='p' && Math.abs(tr - fr) === 2){
+    board[tr][tc] = moving; board[fr][fc] = '';
+    newEPTarget = [(fr + tr)/2, tc];
+  }
+  // castling
+  else if((moving === 'K' || moving === 'k') && Math.abs(tc - fc) === 2){
+    if(tc === 6){
+      board[tr][6] = moving; board[tr][4] = '';
+      board[tr][5] = board[tr][7]; board[tr][7] = '';
+    } else {
+      board[tr][2] = moving; board[tr][4] = '';
+      board[tr][3] = board[tr][0]; board[tr][0] = '';
+    }
+  } else {
+    if(board[tr][tc] !== '') captureOccurred = true;
+    board[tr][tc] = moving; board[fr][fc] = '';
+  }
+
+  // promotion
+  if(promo){
+    const promChar = (moving === 'P') ? promo.toUpperCase() : promo.toLowerCase();
+    board[tr][tc] = promChar;
+  }
+
+  // update moved flags
+  const placed = board[tr][tc];
+  if(placed === 'K'){ movedFlags.WK = true; if(fr===7 && fc===0) movedFlags.WRa=true; if(fr===7 && fc===7) movedFlags.WRh=true; }
+  if(placed === 'k'){ movedFlags.BK = true; if(fr===0 && fc===0) movedFlags.BRa=true; if(fr===0 && fc===7) movedFlags.BRh=true; }
+  if(placed === 'R'){ if(fr===7 && fc===0) movedFlags.WRa=true; if(fr===7 && fc===7) movedFlags.WRh=true; }
+  if(placed === 'r'){ if(fr===0 && fc===0) movedFlags.BRa=true; if(fr===0 && fc===7) movedFlags.BRh=true; }
+
+  if(moving.toLowerCase() === 'p' || captureOccurred) halfMoveClock = 0; else halfMoveClock++;
+  enPassantTarget = newEPTarget;
+  lastMove = { from:[fr,fc], to:[tr,tc] };
+  animateDest = [tr,tc]; setTimeout(clearAnimate, 260);
+
+  // flip turn
+  whiteToMove = !whiteToMove;
+  render();
+  recordPosition();
+  checkGameEnd();
+}
+
+// Request engine to compute bestmove (called after human move)
+function requestEngineMove(){
+  if(gameOver) return;
+  if(!engine || !engineReady){ console.warn('Engine tidak siap — AI dilewati.'); return; }
+  const fen = fenFromBoard();
+  engine.postMessage('position fen ' + fen);
+  engineThinking = true;
+  render();
+  if(ENGINE_DEPTH){
+    engine.postMessage('go depth ' + ENGINE_DEPTH);
+  } else {
+    engine.postMessage('go movetime ' + ENGINE_MOVETIME_MS);
+  }
+}
+
+// Hook: after checkGameEnd we request engine move if it's Black's turn
+(function hookEngineIntoGame(){
+  const orig = checkGameEnd;
+  checkGameEnd = function(){
+    orig();
+    if(!gameOver && !whiteToMove && engine && engineReady){
+      ENGINE_MOVETIME_MS = parseInt(speedSelect.value || ENGINE_MOVETIME_MS);
+      // slight delay gives UI a moment to update and shows the thinking indicator
+      setTimeout(requestEngineMove, 120);
+    }
+  };
+})();
+
+/* ===== end of AI integration ===== */
+
+/* ===== start the game ===== */
+startGame();
+</script>
+</body>
+</html>
